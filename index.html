@@ -983,6 +983,26 @@ const CONTENT = {
   }
  },
  "text": {
+  "accFormAsk": {
+   "ru": "Удалить кабинет из этого браузера? Чтобы магазин тоже удалил ваше имя и телефон, напишите нам.",
+   "hy": "Ջնջե՞լ էջն այս բրաուզերից։ Որպեսզի խանութն էլ ջնջի ձեր անունն ու հեռախոսը, գրեք մեզ։",
+   "en": "Delete your account from this browser? To have the shop delete your name and phone number too, please write to us."
+  },
+  "accFormAgree": {
+   "ru": "Разрешаю магазину Vanilla хранить моё имя и телефон в Google Forms, чтобы связаться со мной.",
+   "hy": "Թույլ եմ տալիս Vanilla խանութին պահել իմ անունն ու հեռախոսը Google Forms-ում՝ ինձ հետ կապվելու համար։",
+   "en": "I allow Vanilla to store my name and phone number in Google Forms so the shop can contact me."
+  },
+  "accFormOn": {
+   "ru": "Вы зарегистрированы. Имя и телефон получил магазин. Почта и адрес хранятся только в этом браузере и сами подставятся в заказ.",
+   "hy": "Դուք գրանցված եք։ Խանութը ստացել է ձեր անունն ու հեռախոսը։ Էլ. փոստն ու հասցեն պահվում են միայն այս բրաուզերում և ինքնաբերաբար կլրացվեն պատվերում։",
+   "en": "You are registered. The shop has received your name and phone number. Your email and address stay in this browser only and will be filled in for your orders."
+  },
+  "accRegText": {
+   "ru": "Укажите имя и телефон, и вы зарегистрированы. Они сами подставятся в заказ. Пароль не нужен.",
+   "hy": "Գրեք ձեր անունն ու հեռախոսը, և դուք գրանցված եք։ Դրանք ինքնաբերաբար կլրացվեն պատվերում։ Գաղտնաբառ պետք չէ։",
+   "en": "Enter your name and phone number and you are registered. We will fill them in for your orders. No password needed."
+  },
   "accLocalAsk": {
    "ru": "Удалить кабинет и сохранённые данные из этого браузера?",
    "hy": "Ջնջե՞լ էջը և պահված տվյալներն այս բրաուզերից։",
@@ -2677,6 +2697,14 @@ const CONTENT = {
 // Адрес программы из Google Таблицы (см. backend/НАСТРОЙКА.md, шаг 4).
 // Пока здесь пусто, сайт работает как пробная версия и заказы не принимает.
 const ORDER_URL = "";
+
+// Google Форма «Регистрация Vanilla»: сюда приходят имя и телефон нового клиента, а владельцу - письмо от Google.
+// Если форму удалить или пересоздать, эти три значения нужно заменить. null - регистрация остаётся только в браузере клиента.
+const REG_FORM = {
+  url: "https://docs.google.com/forms/d/e/1FAIpQLSfczyuA6grKRpqfGC3lmsLJ7LG_P16XUW81wu3IEh4r1dvkKg/formResponse",
+  name: "entry.1873150353",
+  phone: "entry.1036231330"
+};
   </script>
   <script>
 // Оформление заказа и связь с Google Таблицей. Адрес таблицы лежит в config.js
@@ -2903,9 +2931,9 @@ document.addEventListener("submit", e => { if (e.target.id === "order") { e.prev
   </script>
   <script>
 // Кабинет клиента. Пока таблица не подключена (ORDER_URL пуст), регистрация простая: данные лежат только в браузере клиента.
-// С таблицей: вход по коду из письма, данные хранятся в таблице магазина, в браузере лежит только пропуск (token).
+// С таблицей: регистрация по имени и телефону, данные хранятся в таблице магазина, владелец получает письмо, в браузере лежит только пропуск (token).
 
-let acc = { token: store.get("vanilla-token", ""), profile: null, orders: [], step: "email", email: "", agree: false, busy: false, msg: "", good: "", fail: false };
+let acc = { token: store.get("vanilla-token", ""), profile: null, orders: [], agree: false, busy: false, msg: "", good: "", fail: false };
 
 /** Отправляет действие в программу таблицы. Нет связи - ответ { error: "net" } */
 async function api(action, data = {}) {
@@ -2919,12 +2947,12 @@ function setAccount(a) {
   fillForm();
 }
 function clearAccount() {
-  acc = { token: "", profile: null, orders: [], step: "email", email: "", agree: false, busy: false, msg: "", good: "", fail: false };
+  acc = { token: "", profile: null, orders: [], agree: false, busy: false, msg: "", good: "", fail: false };
   store.set("vanilla-token", "");
 }
 async function loadAccount() {
   if (!ORDER_URL) { const me = store.get("vanilla-me", null); if (me && me.name && me.phone) { acc.profile = me; fillForm(); } return; }
-  if (!ORDER_URL || !acc.token) return;
+  if (!acc.token) { acc.draft = store.get("vanilla-me", null); return; }
   const token = acc.token, a = await api("me", { token });
   if (token !== acc.token) return; // за это время человек вышел
   if (a.ok) setAccount(a); else if (a.error === "auth") clearAccount(); else acc.fail = true;
@@ -2945,65 +2973,73 @@ function accountView() {
   const wrap = body => `<section class="wrap section account"><h1 tabindex="-1">${t("account")}</h1>${body}</section>`;
   if (!ORDER_URL) return wrap(localView());
   const wait = acc.busy ? "disabled" : "";
-  if (acc.token && !acc.profile) return wrap(`<p>${t(acc.fail ? "xNet" : "loading")}</p><button class="btn btn-secondary" data-acc="logout">${t("accOut")}</button>`);
+  if (acc.token && !acc.profile) return wrap(`<p>${t(acc.fail ? "xNet" : "loading")}</p>`);
   if (!acc.token) {
-    const code = acc.step === "code";
-    return wrap(`<p>${t(code ? "accCodeText" : "accText")}${code ? ` <b>${esc(acc.email)}</b>` : ""}</p>
-      <form class="fields" id="${code ? "acc-code" : "acc-email"}" novalidate>
-        ${code ? accField("code", "accCode", "", 'inputmode="numeric" autocomplete="one-time-code" maxlength="7" required')
-          : accField("email", "accEmail", acc.email, 'type="email" autocomplete="email" maxlength="120" required') +
-            `<label class="agree"><input type="checkbox" name="agree" ${acc.agree ? "checked" : ""}><span>${t("accAgree")}</span></label><input class="trap" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">`}
+    const d = acc.draft || { name: "", phone: "" };
+    return wrap(`<form class="fields" id="acc-new" novalidate><p>${t("accRegText")}</p>
+        ${accField("name", "fName", d.name, 'autocomplete="name" maxlength="100" required')}
+        ${accField("phone", "fPhone", d.phone, 'type="tel" autocomplete="tel" maxlength="30" required')}
+        <label class="agree"><input type="checkbox" name="agree" ${acc.agree ? "checked" : ""}><span>${t("accAgree")}</span></label><input class="trap" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
         ${accNote()}
-        <button class="btn btn-primary" ${wait}>${t(acc.busy ? "sending" : code ? "accIn" : "accGet")}</button>
-        ${code ? `<button class="quiet" type="button" data-acc="back">${t("accOther")}</button>` : ""}
+        <button class="btn btn-primary" ${wait}>${t(acc.busy ? "sending" : "accReg")}</button>
       </form>`);
-  }
-  const p = acc.profile;
+  }  const p = acc.profile;
   return wrap(`<div class="cart">
       <div><h2>${t("accOrders")}</h2>${acc.orders.length ? `<ul class="orders">${acc.orders.map(o => `<li>
           <div><b>№${esc(o.number)}</b><span>${esc(o.date)}</span><span class="order-status">${t("accS" + (o.status < 0 ? 0 : o.status))}</span><b>${esc(money(o.total))}</b></div>
           <p>${o.items.map(i => `${find(i.id) ? full(find(i.id)) : esc(i.name)} × ${esc(i.qty)}`).join("<br>")}</p></li>`).join("")}</ul>`
         : `<p>${t("accNoOrders")}</p><a class="btn btn-secondary" href="#/catalog">${t("shop")}</a>`}</div>
       <form class="summary fields" id="acc-profile" novalidate>
-        <h2>${t("accData")}</h2><p class="muted">${esc(p.email)}</p>
+        <h2>${t("accData")}</h2>
         ${accField("name", "fName", p.name, 'autocomplete="name" maxlength="100"')}
         ${accField("phone", "fPhone", p.phone, 'type="tel" autocomplete="tel" maxlength="30"')}
+        ${accField("email", "fEmail", p.email, 'type="email" autocomplete="email" maxlength="120"')}
         <div class="field"><label for="a-place">${t("where")}</label><select id="a-place" name="place">${["yerevan", "regions"].map(k => `<option value="${k}" ${p.place === k ? "selected" : ""}>${t(k)}</option>`).join("")}</select></div>
         ${accField("address", "accAddress", p.address, 'autocomplete="street-address" maxlength="300"')}
         ${accNote()}
         <button class="btn btn-primary" ${wait}>${t(acc.busy ? "sending" : "accSave")}</button>
-        <button class="btn btn-secondary" type="button" data-acc="logout">${t("accOut")}</button>
         <button class="quiet" type="button" data-acc="forget">${t("accForget")}</button>
       </form></div>`);
 }
 
-/** Простая регистрация без таблицы: форма с данными, которая сохраняется в этом браузере */
+/** Простая регистрация без таблицы: данные сохраняются в этом браузере, а имя и телефон уходят в Google Форму магазина (REG_FORM) */
 function localView() {
-  const p = acc.profile || acc.draft || { name: "", phone: "", email: "", place, address: "" }, on = !!acc.profile;
-  return `<form class="fields" id="acc-local" novalidate><p>${t(on ? "accLocalOn" : "accLocalText")}</p>
+  const p = acc.profile || acc.draft || { name: "", phone: "", email: "", place, address: "" }, on = !!acc.profile, ask = REG_FORM && !on;
+  return `<form class="fields" id="acc-local" novalidate><p>${t(on ? (p.sent ? "accFormOn" : "accLocalOn") : ask ? "accRegText" : "accLocalText")}</p>
       ${accField("name", "fName", p.name, 'autocomplete="name" maxlength="100" required')}
       ${accField("phone", "fPhone", p.phone, 'type="tel" autocomplete="tel" maxlength="30" required')}
       ${on ? accField("email", "fEmail", p.email, 'type="email" autocomplete="email" maxlength="120"') + `<div class="field"><label for="a-place">${t("where")}</label><select id="a-place" name="place">${["yerevan", "regions"].map(k => `<option value="${k}" ${p.place === k ? "selected" : ""}>${t(k)}</option>`).join("")}</select></div>` + accField("address", "accAddress", p.address, 'autocomplete="street-address" maxlength="300"') : ""}
+      ${ask ? `<label class="agree"><input type="checkbox" id="a-agree" name="agree" ${acc.agree ? "checked" : ""}><span>${t("accFormAgree")}</span></label><input class="trap" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">` : ""}
       ${accNote()}
-      <button class="btn btn-primary">${t(on ? "accSave" : "accReg")}</button>
+      <button class="btn btn-primary" ${acc.busy ? "disabled" : ""}>${t(acc.busy ? "sending" : on ? "accSave" : "accReg")}</button>
       ${on ? `<a class="btn btn-secondary" href="#/catalog">${t("shop")}</a><button class="quiet" type="button" data-acc="forget">${t("accForget")}</button>` : ""}
     </form>`;
 }
-function saveLocal(v) {
+async function saveLocal(v) {
+  if (acc.busy || v.website?.value) return; // скрытое поле заполняют только роботы
   const was = acc.profile, me = { email: "", address: "", place, ...was };
   for (const k of ["name", "phone", "email", "place", "address"]) if (v[k]) me[k] = v[k].value.trim();
+  if (v.agree) acc.agree = v.agree.checked;
   const digits = me.phone.replace(/\D/g, "").length;
-  const bad = !me.name ? ["eName", "name"] : digits < 8 || digits > 15 ? ["ePhone", "phone"] : me.email && !/^\S+@\S+\.\S+$/.test(me.email) ? ["eEmail", "email"] : null;
-  acc.msg = bad ? bad[0] : ""; acc.good = "";
-  if (bad) { if (was) acc.profile = me; else acc.draft = me; render(false); if (was) acc.profile = was; $("#a-" + bad[1]).focus(); return; }
-  acc.profile = me; acc.draft = null; acc.good = was ? "accSaved" : "accDone";
+  const show = (msg, focus) => { acc.msg = msg; acc.good = ""; if (was) acc.profile = me; else acc.draft = me; render(false); if (was) acc.profile = was; $(focus)?.focus(); };
+  const bad = !me.name ? ["eName", "name"] : digits < 8 || digits > 15 ? ["ePhone", "phone"] : me.email && !/^\S+@\S+\.\S+$/.test(me.email) ? ["eEmail", "email"] : v.agree && !acc.agree ? ["accNeedAgree", "agree"] : null;
+  if (bad) { show(bad[0], "#a-" + bad[1]); return; }
+  // В форму отправляем нового клиента или новое имя и телефон того, кто уже дал согласие
+  if (REG_FORM && (was ? was.sent && (was.name !== me.name || was.phone !== me.phone) : true)) {
+    acc.busy = true; show("");
+    let ok = true;
+    // Google не даёт прочитать ответ формы, поэтому заметить можно только отсутствие связи
+    try { await fetch(REG_FORM.url, { method: "POST", mode: "no-cors", body: new URLSearchParams({ [REG_FORM.name]: me.name, [REG_FORM.phone]: me.phone }) }); me.sent = true; } catch { ok = false; }
+    acc.busy = false;
+    if (!ok) { if (location.hash === "#/account") show("xNet", "#acc-local .btn-primary"); return; }
+  }
+  acc.profile = me; acc.draft = null; acc.msg = ""; acc.good = was ? "accSaved" : "accDone";
   store.set("vanilla-me", me);
   for (const k of ["name", "phone", "email", "address"]) form[k] = me[k];
   place = me.place; store.set("vanilla-place", place);
-  render(false); $("#view h1").focus();
+  if (location.hash === "#/account") { render(false); $("#view h1").focus(); } else refresh();
 }
-
-const ACC_ERRORS = { bad: "eEmail", wait: "accWait", busy: "xBusy", code: "accBadCode", old: "accOld", phone: "ePhone", auth: "accAgain" };
+const ACC_ERRORS = { bad: "xBad", busy: "xBusy", phone: "ePhone", auth: "accAgain" };
 /** Выполняет действие и показывает результат; focus - поле, куда вернуть курсор */
 async function accRun(action, data, done, focus) {
   if (acc.busy) return;
@@ -3021,25 +3057,22 @@ document.addEventListener("submit", e => {
   if (!f.id.startsWith("acc-")) return;
   e.preventDefault();
   if (f.id === "acc-local") saveLocal(v);
-  else if (f.id === "acc-email") {
-    acc.email = v.email.value.trim(); acc.agree = v.agree.checked;
-    acc.msg = !/^\S+@\S+\.\S+$/.test(acc.email) ? "eEmail" : !acc.agree ? "accNeedAgree" : "";
-    if (acc.msg) { const id = acc.msg === "eEmail" ? "email" : "agree"; render(false); $(`#acc-email [name=${id}]`).focus(); return; }
-    accRun("code", { email: acc.email, agree: true, website: v.website.value }, () => { acc.step = "code"; }, "#a-code, #a-email");
-  } else if (f.id === "acc-code") {
-    accRun("login", { email: acc.email, code: v.code.value }, a => { setAccount(a); acc.step = "email"; }, "#a-code");
+  else if (f.id === "acc-new") {
+    const name = v.name.value.trim(), phone = v.phone.value.trim(), digits = phone.replace(/\D/g, "").length;
+    acc.draft = { name, phone }; acc.agree = v.agree.checked;
+    const bad = !name ? ["eName", "name"] : digits < 8 || digits > 15 ? ["ePhone", "phone"] : !acc.agree ? ["accNeedAgree", "agree"] : null;
+    if (bad) { acc.msg = bad[0]; acc.good = ""; render(false); $(`#acc-new [name=${bad[1]}]`).focus(); return; }
+    accRun("register", { name, phone, place, agree: true, website: v.website.value }, a => { setAccount(a); acc.draft = null; acc.good = "accDone"; store.set("vanilla-me", null); }, "#a-name");
   } else {
-    acc.profile = { ...acc.profile, name: v.name.value, phone: v.phone.value, place: v.place.value, address: v.address.value };
-    const { name, phone, address } = acc.profile;
-    accRun("save", { token: acc.token, name, phone, place: acc.profile.place, address }, a => { setAccount(a); acc.good = "accSaved"; }, "#acc-profile .btn-primary");
+    acc.profile = { ...acc.profile, name: v.name.value.trim(), phone: v.phone.value.trim(), email: v.email.value.trim(), place: v.place.value, address: v.address.value };
+    const { name, phone, email, address } = acc.profile;
+    if (!name || (email && !/^\S+@\S+\.\S+$/.test(email))) { acc.msg = name ? "eEmail" : "eName"; acc.good = ""; render(false); $(name ? "#a-email" : "#a-name").focus(); return; }
+    accRun("save", { token: acc.token, name, phone, email, place: acc.profile.place, address }, a => { setAccount(a); acc.good = "accSaved"; }, "#acc-profile .btn-primary");
   }
-});
-document.addEventListener("click", e => {
+});document.addEventListener("click", e => {
   const act = e.target.closest("[data-acc]")?.dataset.acc;
-  if (act === "back") { acc.step = "email"; acc.msg = ""; render(false); $("#a-email").focus(); }
-  else if (act === "logout") { api("logout", { token: acc.token }); clearAccount(); form = { name: "", phone: "", email: "", address: "", comment: "" }; render(false); $("#view h1").focus(); }
-  else if (act === "forget" && !ORDER_URL) {
-    if (!confirm(raw("accLocalAsk"))) return;
+  if (act === "forget" && !ORDER_URL) {
+    if (!confirm(raw(acc.profile?.sent ? "accFormAsk" : "accLocalAsk"))) return;
     clearAccount(); store.set("vanilla-me", null); form = { name: "", phone: "", email: "", address: "", comment: "" }; acc.good = "accGone"; render(false); $("#view h1").focus();
   }
   else if (act === "forget" && confirm(raw("accForgetAsk"))) accRun("forget", { token: acc.token }, () => { clearAccount(); acc.good = "accGone"; }, "#view h1");
